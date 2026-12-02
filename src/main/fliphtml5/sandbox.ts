@@ -41,11 +41,20 @@ export class SandboxHelpers implements ConfigHelpers {
     return withTimeout(
       win.webContents.executeJavaScript(
         `(() => {
-          const ptr = allocateUTF8(${JSON.stringify(encrypted)});
-          const out = Module._DeString(ptr);
-          return UTF8ToString(out);
+          try {
+            const ptr = allocateUTF8(${JSON.stringify(encrypted)});
+            const out = Module._DeString(ptr);
+            return UTF8ToString(out);
+          } catch (e) {
+            return { error: String(e && e.message || e) };
+          }
         })()`
-      ),
+      ).then((value: unknown) => {
+        if (value && typeof value === 'object' && 'error' in value) {
+          throw new Error(`Decoder error: ${String((value as { error: unknown }).error)}`)
+        }
+        return value
+      }),
       'Decoding the page list'
     )
   }
@@ -86,7 +95,7 @@ export class SandboxHelpers implements ConfigHelpers {
     if (!this.decoderReady) {
       this.decoderReady = withTimeout(
         win.webContents.executeJavaScript(
-          `(async () => {
+          `(async () => { try {
             const load = (src) => new Promise((resolve, reject) => {
               const el = document.createElement('script');
               el.src = src;
@@ -96,16 +105,23 @@ export class SandboxHelpers implements ConfigHelpers {
             });
             for (const src of ${JSON.stringify(DESTRING_SCRIPTS)}) await load(src);
             const started = Date.now();
-            while (!(window.Module && Module._DeString && window.allocateUTF8 && window.UTF8ToString)) {
+            // _DeString exists as a wrapper immediately; wait until the wasm runtime is up.
+            const ready = () => window.Module && (Module.isReady || Module.calledRun) &&
+              Module._DeString && window.allocateUTF8 && window.UTF8ToString;
+            while (!ready()) {
               if (Date.now() - started > ${TIMEOUT_MS - 2000}) throw new Error('Decoder did not initialise');
               await new Promise((r) => setTimeout(r, 100));
             }
             return true;
-          })()`
+          } catch (e) { return { error: String(e && e.message || e) }; } })()`
         ),
         'Loading the FlipHTML5 decoder'
       ).then(
-        () => undefined,
+        (value: unknown) => {
+          if (value && typeof value === 'object' && 'error' in value) {
+            throw new Error(`Could not load the FlipHTML5 decoder: ${String((value as { error: unknown }).error)}`)
+          }
+        },
         (err: unknown) => {
           this.decoderReady = null
           throw err
