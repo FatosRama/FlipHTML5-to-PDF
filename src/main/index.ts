@@ -1,5 +1,9 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
+import { parseCliArgs, runCli } from './cli'
+import { registerIpc } from './ipc'
+
+let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -18,7 +22,16 @@ function createWindow(): void {
     }
   })
 
+  mainWindow = win
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+    // The hidden decoder window would otherwise keep the app alive.
+    if (process.platform !== 'darwin') app.quit()
+  })
   win.once('ready-to-show', () => win.show())
+
+  // The app UI never navigates away from its own page.
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
 
   // Open external links in the user's browser instead of inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -33,13 +46,29 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
-})
+let cliArgs: ReturnType<typeof parseCliArgs> = null
+try {
+  cliArgs = parseCliArgs(process.argv)
+} catch (err) {
+  console.error((err as Error).message)
+  app.exit(2)
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+if (cliArgs) {
+  // Headless mode: FlipToPDF --convert <link-or-folder> [--out file.pdf]
+  const args = cliArgs
+  app.on('window-all-closed', () => {}) // keep running while the hidden decoder window closes
+  void app.whenReady().then(async () => app.exit(await runCli(args)))
+} else {
+  app.whenReady().then(() => {
+    registerIpc(() => mainWindow)
+    createWindow()
+    app.on('activate', () => {
+      if (!mainWindow) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}
