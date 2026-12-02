@@ -1,0 +1,32 @@
+appId: com.fliptopdf.app
+productName: FlipToPDF
+directories:
+  output: release/${version}
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+# sharp ships native binaries that must live outside the asar archive.
+asarUnpack:
+  - node_modules/sharp/**
+  - node_modules/@img/**
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  artifactName: ${productName}-Setup-${version}.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+mac:
+  target: [dmg]
+  category: public.app-category.productivity
+linux:
+  target: [AppImage]
+  category: Office
